@@ -18,7 +18,7 @@ If more than one anime matches, it shows you the options and asks which one you 
 ## How it works
 
 - An AI model (through OpenRouter) reads your message and decides what to do, like searching, subscribing, or checking the schedule
-- All the anime data (search, air times, schedule) comes from the [Tsuzuki API](https://tsuzuki.top/api)
+- All the anime data (search, air times, schedule) comes from the [AniList API](https://anilist.co/graphiql)
 - A background job checks for new episodes every 30 minutes and sends the notifications
 - Your subscriptions are saved in a database so they survive restarts
 
@@ -51,16 +51,31 @@ python main.py
 ## How it's laid out
 
 ```
-main.py      starts the bot and sets up the 30 min timer
-handlers/    /start and message handling
-jobs/        the repeating episode check
-db/          saving what each user follows
-ai/          the AI prompt and tool definitions
-tools.py     the functions the AI can call (Tsuzuki API requests)
+main.py
+handlers/
+    messages.py
+    start.py
+jobs/
+    timer.py
+db/
+    models.py
+tools/
+    anime_api.py
+    anime_db.py
+ai/
+    system_prompt.txt
+    tool_definitions.json
 ```
+
+- `main.py` starts the bot and sets up the 30 min timer
+- `handlers/` handles `/start` and message handling
+- `jobs/` contains the repeating episode check
+- `db/` handles saving what each user follows
+- `tools/` contains the AniList API requests and database functions the AI can call
+- `ai/` contains the AI prompt and tool definitions
 
 ## Notes
 
 - It uses long polling (as of today)
 - The check runs every 1800 seconds, you can change `interval` in `main.py`
-- Anime data is from [tsuzuki.top](https://tsuzuki.top/), all credit to them
+- Anime data is from [AniList](https://anilist.co/)

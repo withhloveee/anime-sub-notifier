@@ -90,5 +90,36 @@
         "additionalProperties": false
       }
     }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_user_subscriptions",
+      "description": "Get the list of anime the current user is subscribed to, including anime IDs and names.",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+        "name": "is_subscribed",
+        "description": "Check whether the current user is subscribed to a specific anime. Use the anime ID obtained from search_anime.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "anime_id": {
+                    "type": "integer",
+                    "description": "AniList anime ID obtained from search_anime."
+                }
+            },
+            "required": ["anime_id"],
+            "additionalProperties": false
+        }
+    }
   }
 ]

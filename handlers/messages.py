@@ -3,7 +3,18 @@ import json
 from dotenv import load_dotenv
 from openrouter import OpenRouter
 
-from tools import search_anime,subscribe,getNextEpisodeDetails,getAiringAnime,getAnimeDetails
+from tools.anime_api import (
+    search_anime,
+    subscribe,
+    getNextEpisodeDetails,
+    getAiringAnime,
+    getAnimeDetails
+)
+
+from tools.anime_db import (
+    get_user_subscriptions,
+    is_subscribed
+)
 
 load_dotenv()
 
@@ -31,13 +42,24 @@ async def execute_tool(tool_call, user_id):
         return await subscribe(anime_id, user_id)
 
     elif tool_name == "getNextEpisodeDetails":
-        return await getNextEpisodeDetails(arguments["anime_id"])
+        result = await getNextEpisodeDetails(arguments["anime_id"])
+
+        if result is None:
+            return "No upcoming episode found for this anime."
+
+        return result
 
     elif tool_name == "getAiringAnime":
         return await getAiringAnime(arguments["day_offset"])
     
     elif tool_name == "getAnimeDetails":
         return await getAnimeDetails((arguments["anime_id"]))
+    
+    elif tool_name == "get_user_subscriptions":
+        return get_user_subscriptions(user_id)
+    
+    elif tool_name == "is_subscribed":
+        return is_subscribed(user_id, arguments["anime_id"])
 
     return f"Unknown tool: {tool_name}"
 

@@ -1,17 +1,19 @@
 from db.models import db, Subscription, User
-from tools import  getLastNotifiedEp, getAnimeCoverImage,getNextEpisode
-
+from tools.anime_api import (
+    getLastNotifiedEp,
+    getAnimeCoverImage,
+    getNextEpisode
+)
 
 async def timer(context):
+    print("Timer was called...")
 
-    cache_dict = {}
-
-    print("timer was called...")
+    # Cache episode numbers for this timer execution
+    episode_cache = {}
 
     with db.connection_context():
-
         users = User.select()
-           
+
         for user in users:
             user_id = user.user_id
 
@@ -19,30 +21,39 @@ async def timer(context):
                 anime_id = subscription.anime_id
                 anime_name = subscription.anime_name
 
-                last_ep = subscription.last_notified_ep
+                # Get latest episode (from cache or API)
+                if anime_id not in episode_cache:
+                    episode_cache[anime_id] = await getLastNotifiedEp(anime_id)
 
-                #Caching check
-                if anime_id not in cache_dict:
-                    recent_ep = await getLastNotifiedEp(anime_id)
-                    cache_dict[anime_id] = recent_ep
-                else:
-                    recent_ep = cache_dict[anime_id]
-                
-                if recent_ep is not None and recent_ep != last_ep:
+                latest_episode = episode_cache[anime_id]
+                last_notified = subscription.last_notified_ep
 
-                    next_ep_time = await getNextEpisode(anime_id)
+                # Skip if no new episode is available
+                if latest_episode is None or latest_episode == last_notified:
+                    continue
 
-                    if next_ep_time:
-                        caption = f'''📺{anime_name}\n\n🎉 Episode {recent_ep} just dropped.\n\n📅 Next episode:\n{next_ep_time} IST'''
-                    else:
-                        caption = f'''"📺{anime_name}\n\n🎉 Episode {recent_ep} just dropped.'''
-                    
-                    await context.bot.send_photo(
-                        chat_id=user_id,
-                        photo= await getAnimeCoverImage(anime_id),
-                        caption=caption
-                    )
+                # Prepare notification
+                next_episode_time = await getNextEpisode(anime_id)
 
-                    subscription.last_notified_ep = recent_ep
-                    subscription.save()
-        del cache_dict
+                caption = (
+                    f"📺 {anime_name}\n\n"
+                    f"🎉 Episode {latest_episode} just dropped."
+                )
+
+                if next_episode_time:
+                    caption += f"\n\n📅 Next episode:\n{next_episode_time} IST"
+
+                # Send notification
+                cover_image = await getAnimeCoverImage(anime_id)
+
+                await context.bot.send_photo(
+                    chat_id=user_id,
+                    photo=cover_image,
+                    caption=caption
+                )
+
+                # Update database
+                subscription.last_notified_ep = latest_episode
+                subscription.save()
+
+    del episode_cache

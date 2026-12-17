@@ -16,7 +16,7 @@ async def start(update, context):
         )
 
     text = """
-Hey there, human!👋
+Hey there!👋
 
 I'm your little companion.
 
