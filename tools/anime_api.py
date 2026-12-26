@@ -1,213 +1,193 @@
 import aiohttp
+import os
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
-from urllib.parse import quote
 from db.models import Subscription
 
-ANILIST_URL = "https://graphql.anilist.co"
+ANIMESCHEDULE_URL = "https://animeschedule.net/api/v3"
+IMAGE_URL = "https://img.animeschedule.net/production/assets/public/img/"
+API_TOKEN = os.getenv("ANIMESCHEDULE_API_TOKEN")
 IST = ZoneInfo("Asia/Kolkata")
 
-# GraphQL Request Function
-async def anilist_request(query, variables=None):
+
+async def animeschedule_request(endpoint, params=None):
+    headers = {"Authorization": f"Bearer {API_TOKEN}"}
 
     async with aiohttp.ClientSession() as session:
-        async with session.post(
-            ANILIST_URL,
-            json={
-                "query": query,
-                "variables": variables or {}
-            }
-        ) as response:
-
+        async with session.get(f"{ANIMESCHEDULE_URL}{endpoint}", params=params or {}, headers=headers) as response:
             if response.status != 200:
                 return None
 
-            data = await response.json()
+            return await response.json()
 
-            if "errors" in data:
-                return None
 
-            return data.get("data")
+def parse_datetime(value):
+    if not value or value.startswith("0001-01-01"):
+        return None
+
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+async def get_anime(anime_id):
+    return await animeschedule_request(f"/anime/{anime_id}")
+
 
 async def getAnimeName(anime_id):
+    anime = await get_anime(anime_id)
 
-    query = """
-    query ($id: Int) {
-        Media(id: $id, type: ANIME) {
-            title {
-                english
-                romaji
-            }
-        }
-    }
-    """
-
-    data = await anilist_request(query, {"id": anime_id})
-
-    if not data or not data.get("Media"):
+    if not anime:
         return None
 
-    title = data["Media"]["title"]
+    return anime.get("title") or anime.get("names", {}).get("english") or anime.get("names", {}).get("romaji")
 
-    return title.get("english") or title.get("romaji")
-
-async def getLastNotifiedEp(anime_id):
-
-    query = """
-    query ($id: Int) {
-        Media(id: $id, type: ANIME) {
-            airingSchedule(
-                notYetAired: false,
-                page: 1,
-                perPage: 50
-            ) {
-                nodes {
-                    episode
-                    airingAt
-                }
-            }
-        }
-    }
-    """
-
-    data = await anilist_request(query, {"id": anime_id})
-
-    if not data or not data.get("Media"):
-        return None
-
-    schedule = data["Media"]["airingSchedule"]["nodes"]
-
-    if not schedule:
-        return None
-
-    now = datetime.now(timezone.utc).timestamp()
-
-    aired = [
-        ep for ep in schedule
-        if ep["airingAt"] <= now
-    ]
-
-    if not aired:
-        return None
-
-    aired.sort(key=lambda ep: ep["airingAt"])
-
-    return aired[-1]["episode"]
-
-async def getNextEpisode(anime_id):
-
-    query = """
-    query ($id: Int) {
-        Media(id: $id, type: ANIME) {
-            nextAiringEpisode {
-                episode
-                airingAt
-            }
-        }
-    }
-    """
-
-    data = await anilist_request(query, {"id": anime_id})
-
-    if not data or not data.get("Media"):
-        return None
-
-    next_ep = data["Media"].get("nextAiringEpisode")
-
-    if not next_ep:
-        return None
-
-    release_time = datetime.fromtimestamp(
-        next_ep["airingAt"],
-        tz=IST
-    )
-
-    return release_time.strftime("%d %B %Y at %I:%M %p")
 
 async def getAnimeCoverImage(anime_id):
+    anime = await get_anime(anime_id)
 
-    query = """
-    query ($id: Int) {
-        Media(id: $id, type: ANIME) {
-            coverImage {
-                large
-            }
-        }
-    }
-    """
-
-    data = await anilist_request(query, {"id": anime_id})
-
-    if not data or not data.get("Media"):
+    if not anime or not anime.get("imageVersionRoute"):
         return None
 
-    return data["Media"]["coverImage"]["large"]
+    return IMAGE_URL + anime["imageVersionRoute"]
+
 
 async def search_anime(query):
+    data = await animeschedule_request("/anime", {"q": query})
 
-    graphql_query = """
-    query ($search: String) {
-        Page(page: 1, perPage: 10) {
-            media(
-                search: $search,
-                type: ANIME,
-                sort: SEARCH_MATCH
-            ) {
-                id
-                title {
-                    english
-                    romaji
-                }
-            }
-        }
-    }
-    """
-
-    data = await anilist_request(
-        graphql_query,
-        {"search": query}
-    )
-
-    if not data:
-        return None
-
-    results = data["Page"]["media"]
-
-    if not results:
+    if not data or not data.get("anime"):
         return None
 
     output = ""
 
-    for match in results:
-
-        title = match["title"]
-
-        anime_name = title.get("english") or title.get("romaji")
-
-        output += f"{anime_name}\n"
-        output += f"id: {match['id']}\n\n"
+    for anime in data["anime"]:
+        output += f"{anime['title']}\nid: {anime['route']}\n\n"
 
     return output
 
-async def check_finished_airing(anime_id):
 
-    query = """
-    query ($id: Int) {
-        Media(id: $id, type: ANIME) {
-            status
-        }
-    }
-    """
+def has_sub_schedule(anime):
+    if parse_datetime(anime.get("subPremier")):
+        return True
 
-    data = await anilist_request(query, {"id": anime_id})
+    sub_time = parse_datetime(anime.get("subTime"))
+    jpn_time = parse_datetime(anime.get("jpnTime"))
 
-    if not data or not data.get("Media"):
+    if not sub_time or not jpn_time:
+        return False
+
+    return (sub_time.hour, sub_time.minute) != (jpn_time.hour, jpn_time.minute)
+
+
+async def get_sub_timetable(year, week):
+    return await animeschedule_request(
+        "/timetables/sub",
+        {"year": year, "week": week, "tz": "Asia/Kolkata"}
+    )
+
+
+async def get_anime_sub_episodes(anime_id, weeks_back=8, weeks_forward=2):
+    anime = await get_anime(anime_id)
+
+    if not anime:
+        return None, None
+
+    if not has_sub_schedule(anime):
+        return anime, []
+
+    now = datetime.now(IST)
+    schedules = []
+
+    for offset in range(-weeks_back, weeks_forward + 1):
+        year, week, _ = (now + timedelta(weeks=offset)).isocalendar()
+        timetable = await get_sub_timetable(year, week)
+
+        if not timetable:
+            continue
+
+        for episode in timetable:
+            if episode.get("route") != anime_id:
+                continue
+
+            if episode.get("airType") != "sub":
+                continue
+
+            episode_time = parse_datetime(episode.get("episodeDate"))
+
+            if not episode_time:
+                continue
+
+            schedules.append({
+                "episode": episode["episodeNumber"],
+                "airingAt": episode_time.timestamp()
+            })
+
+    schedules = list({(ep["episode"], ep["airingAt"]): ep for ep in schedules}.values())
+    schedules.sort(key=lambda ep: ep["airingAt"])
+
+    return anime, schedules
+
+
+async def getLastNotifiedEp(anime_id):
+    anime, schedule = await get_anime_sub_episodes(anime_id, weeks_back=8, weeks_forward=0)
+
+    if anime is None or not schedule:
         return None
 
-    return data["Media"]["status"] == "FINISHED"
+    now = datetime.now(IST).timestamp()
+    aired = [ep for ep in schedule if ep["airingAt"] <= now]
+
+    if not aired:
+        return None
+
+    return aired[-1]["episode"]
+
+
+async def getNextEpisode(anime_id):
+    anime, schedule = await get_anime_sub_episodes(anime_id, weeks_back=0, weeks_forward=2)
+
+    if anime is None or not schedule:
+        return None
+
+    now = datetime.now(IST).timestamp()
+    upcoming = [ep for ep in schedule if ep["airingAt"] > now]
+
+    if not upcoming:
+        return None
+
+    release_time = datetime.fromtimestamp(upcoming[0]["airingAt"], tz=IST)
+    return release_time.strftime("%d %B %Y at %I:%M %p")
+
+
+async def getNextEpisodeDetails(anime_id):
+    anime, schedule = await get_anime_sub_episodes(anime_id, weeks_back=0, weeks_forward=2)
+
+    if anime is None or not schedule:
+        return None
+
+    now = datetime.now(IST).timestamp()
+    upcoming = [ep for ep in schedule if ep["airingAt"] > now]
+
+    if not upcoming:
+        return None
+
+    next_ep = upcoming[0]
+    release_time = datetime.fromtimestamp(next_ep["airingAt"], tz=IST)
+
+    return {
+        "episode": next_ep["episode"],
+        "release_time": release_time.strftime("%d %B %Y at %I:%M %p")
+    }
+
+
+async def check_finished_airing(anime_id):
+    anime = await get_anime(anime_id)
+
+    if not anime:
+        return None
+
+    return anime.get("status") == "Finished"
+
 
 async def subscribe(anime_id, user_id):
-
     anime_name = await getAnimeName(anime_id)
 
     if anime_name is None:
@@ -223,196 +203,75 @@ async def subscribe(anime_id, user_id):
     if is_finished:
         return "This anime has already finished airing. Nothing to notify you about. 😭"
 
-    subscription_found = Subscription.get_or_none(
-        user_id=user_id,
-        anime_id=anime_id
-    )
+    subscription_found = Subscription.get_or_none(user_id=user_id, anime_id=anime_id)
 
     if subscription_found:
         return "You're already subscribed to this anime! 📺"
 
-    Subscription.create(
-        user_id=user_id,
-        anime_name=anime_name,
-        anime_id=anime_id,
-        last_notified_ep=last_notified_ep
-    )
+    Subscription.create(user_id=user_id, anime_name=anime_name, anime_id=anime_id, last_notified_ep=last_notified_ep)
 
     return f""""{anime_name}" has been added to your notifications! ✅
 
 📺 Last episode released: {last_notified_ep}"""
 
-async def getAiringAnime(day_offset: int):
 
+async def getAiringAnime(day_offset: int):
     if day_offset < 0 or day_offset > 2:
         return "I can only check today and the next 2 days."
 
-    target_date = datetime.now(IST).date() + timedelta(
-        days=day_offset
-    )
+    target_date = datetime.now(IST).date() + timedelta(days=day_offset)
+    start = datetime.combine(target_date, datetime.min.time(), tzinfo=IST)
+    year, week, _ = start.isocalendar()
 
-    start_time = datetime.combine(
-        target_date,
-        datetime.min.time(),
-        tzinfo=IST
-    )
+    timetable = await get_sub_timetable(year, week)
 
-    end_time = start_time + timedelta(days=1)
-
-    start_timestamp = int(start_time.timestamp())
-    end_timestamp = int(end_time.timestamp())
-
-    query = """
-    query ($page: Int, $start: Int, $end: Int) {
-        Page(page: $page, perPage: 50) {
-            pageInfo {
-                hasNextPage
-            }
-            airingSchedules(
-                airingAt_greater: $start,
-                airingAt_lesser: $end
-            ) {
-                episode
-                airingAt
-                media {
-                    title {
-                        english
-                        romaji
-                    }
-                }
-            }
-        }
-    }
-    """
+    if timetable is None:
+        return "Failed to fetch the airing schedule."
 
     results = []
-    page = 1
 
-    while True:
+    for anime in timetable:
+        if anime.get("airType") != "sub":
+            continue
 
-        data = await anilist_request(
-            query,
-            {
-                "page": page,
-                "start": start_timestamp - 1,
-                "end": end_timestamp
-            }
+        episode_time = parse_datetime(anime.get("episodeDate"))
+
+        if not episode_time or episode_time.date() != target_date:
+            continue
+
+        details = await get_anime(anime["route"])
+
+        if not details or not has_sub_schedule(details):
+            continue
+
+        title = anime.get("title") or anime.get("english") or anime.get("romaji")
+
+        results.append(
+            f"{title} | Episode: {anime['episodeNumber']} | "
+            f"At: {episode_time.strftime('%d %B, %I:%M %p')}"
         )
-
-        if not data:
-            return "Failed to fetch the airing schedule."
-
-        page_data = data["Page"]
-
-        for anime in page_data["airingSchedules"]:
-
-            airing_time = datetime.fromtimestamp(
-                anime["airingAt"],
-                tz=IST
-            )
-
-            if airing_time.date() != target_date:
-                continue
-
-            title = anime["media"]["title"]
-
-            anime_name = title.get("english") or title.get("romaji")
-
-            results.append(
-                f"{anime_name} | "
-                f"Episode: {anime['episode']} | "
-                f"At: {airing_time.strftime('%d %B, %I:%M %p')}"
-            )
-
-        if not page_data["pageInfo"]["hasNextPage"]:
-            break
-
-        page += 1
 
     if not results:
         return f"No anime found airing on {target_date.strftime('%d %B %Y')}."
 
-    return (
-        f"Anime airing on {target_date.strftime('%d %B %Y')} (IST):\n\n"
-        + "\n\n".join(results)
-    )
+    return f"Anime airing on {target_date.strftime('%d %B %Y')} (IST):\n\n" + "\n\n".join(results)
 
-async def getNextEpisodeDetails(anime_id):
-
-    query = """
-    query ($id: Int) {
-        Media(id: $id, type: ANIME) {
-            nextAiringEpisode {
-                episode
-                airingAt
-            }
-        }
-    }
-    """
-
-    data = await anilist_request(query, {"id": anime_id})
-
-    if not data or not data.get("Media"):
-        return None
-
-    next_ep = data["Media"].get("nextAiringEpisode")
-
-    if not next_ep:
-        return None
-
-    release_time = datetime.fromtimestamp(
-        next_ep["airingAt"],
-        tz=IST
-    )
-
-    return {
-        "episode": next_ep["episode"],
-        "release_time": release_time.strftime(
-            "%d %B %Y at %I:%M %p"
-        )
-    }
 
 async def getAnimeDetails(anime_id):
+    anime = await get_anime(anime_id)
 
-    query = """
-    query ($id: Int) {
-        Media(id: $id, type: ANIME) {
-            id
-            title {
-                english
-                romaji
-            }
-            description
-            genres
-            episodes
-            status
-            format
-            averageScore
-            coverImage {
-                large
-            }
-            siteUrl
-        }
-    }
-    """
-
-    data = await anilist_request(query, {"id": anime_id})
-
-    if not data or not data.get("Media"):
-        return {"error": "Could not fetch anime details from AniList."}
-
-    anime = data["Media"]
-    title = anime.get("title") or {}
+    if not anime:
+        return {"error": "Could not fetch anime details from AnimeSchedule."}
 
     return {
-        "id": anime["id"],
-        "title": title.get("english") or title.get("romaji"),
+        "id": anime["route"],
+        "title": anime.get("title"),
         "description": anime.get("description"),
-        "genres": anime.get("genres", []),
+        "genres": [genre["name"] for genre in anime.get("genres", [])],
         "episodes": anime.get("episodes"),
         "status": anime.get("status"),
-        "format": anime.get("format"),
-        "average_score": anime.get("averageScore"),
-        "cover_image": anime.get("coverImage", {}).get("large"),
-        "site_url": anime.get("siteUrl")
+        "format": [item["name"] for item in anime.get("mediaTypes", [])],
+        "average_score": anime.get("stats", {}).get("averageScore"),
+        "cover_image": await getAnimeCoverImage(anime_id),
+        "site_url": f"https://animeschedule.net/anime/{anime_id}"
     }

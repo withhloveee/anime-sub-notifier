@@ -1,6 +1,6 @@
 # anime-sub-notifier
 
-A small Telegram bot that pings you when a new episode of an anime you follow comes out. I got tired of checking release dates by hand, so I made this.
+A small Telegram bot that pings you when a new subtitled episode of an anime you follow comes out. I got tired of checking release dates by hand, so I made this.
 
 There are no commands to learn. Just talk to it.
 
@@ -13,14 +13,14 @@ Send `/start` to the bot, then type whatever you want:
 - `anything airing tomorrow?`
 - or just send an anime name and it'll look it up
 
-If more than one anime matches, it shows you the options and asks which one you meant. Once you pick, you're subscribed, and it messages you when a new episode drops.
+If more than one anime matches, it shows you the options and asks which one you meant. Once you pick, you're subscribed, and it messages you when a new SUB episode drops.
 
 ## How it works
 
-- An AI model (through OpenRouter) reads your message and decides what to do, like searching, subscribing, or checking the schedule
-- All the anime data (search, air times, schedule) comes from the [AniList API](https://anilist.co/graphiql)
-- A background job checks for new episodes every 30 minutes and sends the notifications
-- Your subscriptions are saved in a database so they survive restarts
+- An AI model (through [OpenRouter](https://openrouter.ai/)) reads your message and decides what to do, like searching, subscribing, or checking the schedule.
+- All anime data, including search results, episode details, and SUB release schedules, comes from the [AnimeSchedule API](https://animeschedule.net/api/v3/documentation/anime).
+- A background job checks for new SUB episodes every 30 minutes and sends notifications.
+- Your subscriptions are saved in a database so they survive restarts.
 
 ## Setup
 
@@ -34,13 +34,14 @@ pip install -r requirements.txt
 
 Make a `.env` file in the project folder:
 
-```
+```env
 TELEGRAM_API_TOKEN=your_telegram_bot_token
 OPENROUTER_API_KEY=your_openrouter_key
+ANIMESCHEDULE_API_TOKEN=your_animeschedule_api_token
 DB_URL=your_database_url
 ```
 
-Uses peewee ORM, so Postgres, MySQL or SQLite URLs all work. I use Postgres.
+Uses Peewee ORM, so PostgreSQL, MySQL, or SQLite can be used. I use PostgreSQL.
 
 Then run it:
 
@@ -50,7 +51,7 @@ python main.py
 
 ## How it's laid out
 
-```
+```text
 main.py
 handlers/
     messages.py
@@ -67,15 +68,15 @@ ai/
     tool_definitions.json
 ```
 
-- `main.py` starts the bot and sets up the 30 min timer
-- `handlers/` handles `/start` and message handling
-- `jobs/` contains the repeating episode check
-- `db/` handles saving what each user follows
-- `tools/` contains the AniList API requests and database functions the AI can call
-- `ai/` contains the AI prompt and tool definitions
+- `main.py` starts the bot and sets up the 30-minute timer.
+- `handlers/` handles `/start` and message handling.
+- `jobs/` contains the repeating episode check.
+- `db/` handles saving what each user follows.
+- `tools/` contains AnimeSchedule API requests and database functions the AI can call.
+- `ai/` contains the AI prompt and tool definitions.
 
 ## Notes
 
-- It uses long polling (as of today)
-- The check runs every 1800 seconds, you can change `interval` in `main.py`
-- Anime data is from [AniList](https://anilist.co/)
+- It uses long polling.
+- The episode check runs every 1800 seconds. You can change `interval` in `main.py`.
+- Only SUB release schedules are used for episode notifications, not Japanese RAW broadcast schedules.

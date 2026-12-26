@@ -74,8 +74,8 @@ async def handle_message(update, context):
     history = context.user_data["history"]
 
     #safety: don't let the history grow forever
-    if len(history) > 20:
-        history[:] = history[:1]
+    if len(history) > 40:
+        del history[1:11]
 
     history.append({"role": "user", "content": user_message})
 

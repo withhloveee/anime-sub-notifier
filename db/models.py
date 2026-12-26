@@ -22,7 +22,7 @@ class User(Model):
 class Subscription(Model):
     user_id = ForeignKeyField(User, backref="subscriptions")
     anime_name = CharField()
-    anime_id = IntegerField()
+    anime_id = CharField()
     last_notified_ep = IntegerField(default=0)
 
     class Meta:
